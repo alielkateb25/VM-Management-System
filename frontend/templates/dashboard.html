@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>VM Management Platform</title>
+    <style>
+        :root {
+            --accent: #2563eb;
+            --muted: #6b7280;
+            --card: #ffffff;
+            --border: #e5e7eb;
+            --bg: #f8fafc;
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            font-family: system-ui, -apple-system, sans-serif;
+            background: var(--bg);
+            color: #1e293b;
+            min-height: 100vh;
+        }
+
+        /* Header */
+        header {
+            background: white;
+            border-bottom: 1px solid var(--border);
+            padding: 1rem 1.5rem;
+            box-shadow: 0 1px 2px rgba(0,0,0,0.05);
+        }
+
+        header h1 {
+            font-size: 1.25rem;
+            font-weight: 600;
+            color: #1e293b;
+        }
+
+        /* Nav */
+        .nav {
+            display: flex;
+            gap: 1rem;
+            margin-top: 0.5rem;
+        }
+
+        .nav a {
+            color: var(--accent);
+            text-decoration: none;
+            font-weight: 500;
+            padding: 0.5rem 1rem;
+            border-radius: 6px;
+            transition: background 0.2s;
+        }
+
+        .nav a:hover {
+            background: var(--accent);
+            color: white;
+        }
+
+        /* Main content */
+        main {
+            max-width: 1200px;
+            margin: 2rem auto;
+            padding: 0 1rem;
+        }
+
+        /* Cards grid */
+        .grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+            gap: 1.5rem;
+            margin-top: 1rem;
+        }
+
+        .card {
+            background: var(--card);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 1.5rem;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+            transition: transform 0.2s, box-shadow 0.2s;
+        }
+
+        .card:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+        }
+
+        .card h3 {
+            font-size: 1rem;
+            font-weight: 600;
+            margin-bottom: 0.75rem;
+            color: #1e293b;
+        }
+
+        .card p {
+            font-size: 0.875rem;
+            color: var(--muted);
+            margin-bottom: 0.5rem;
+        }
+
+        .card .value {
+            font-weight: 500;
+            color: #0f172a;
+        }
+
+        .status-indicator {
+            display: inline-block;
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            margin-right: 6px;
+        }
+
+        .status-running { background: #10b981; box-shadow: 0 0 6px #10b981; }
+        .status-stopped { background: #ef4444; box-shadow: 0 0 6px #ef4444; }
+        .status-paused { f3f99f; box-shadow: 0 0 6px #f5f99f; }
+
+        /* Forms */
+        .form-section {
+            margin-top: 1rem;
+            padding-top: 1rem;
+            border-top: 1px solid var(--border);
+        }
+
+        .form-section h4 {
+            font-size: 0.875rem;
+            color: var(--muted);
+            margin-bottom: 0.75rem;
+        }
+
+        .form-group {
+            margin-bottom: 0.75rem;
+        }
+
+        .form-group label {
+            display: block;
+            font-size: 0.875rem;
+            margin-bottom: 0.3rem;
+        }
+
+        .form-group input,
+        .form-group select {
+            width: 100%;
+            padding: 0.5rem;
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            font-size: 0.875rem;
+        }
+
+        .form-group input:focus,
+        .form-group select:focus {
+            outline: none;
+            border-color: var(--accent);
+        }
+
+        /* Buttons */
+        .btn {
+            display: inline-block;
+            padding: 0.6rem 1.2rem;
+            border: none;
+            border-radius: 6px;
+            font-size: 0.875rem;
+            font-weight: 500;
+            cursor: pointer;
+            transition: background 0.2s;
+            text-align: center;
+        }
+
+        .btn-primary {
+            background: var(--accent);
+            color: white;
+        }
+
+        .btn-primary:hover {
+            background: #1d4ed8;
+        }
+
+        .btn-secondary {
+            background: #f1f5f9;
+            color: #334155;
+        }
+
+        .btn-secondary:hover {
+            background: #e2e8f0;
+        }
+
+        .btn-danger {
+            background: #fee2e2;
+            color: #dc2626;
+        }
+
+        .btn-danger:hover {
+            background: #fca5a5;
+        }
+
+        /* Modal */
+        .modal {
+            display: none;
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0,0,0,0.5);
+            justify-content: center;
+            align-items: center;
+            z-index: 100;
+        }
+
+        .modal-content {
+            background: white;
+            padding: 2rem;
+            border-radius: 12px;
+            width: 90%;
+            max-width: 400px;
+            animation: fadeIn 0.3s ease-out;
+        }
+
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        .modal-close {
+            float: right;
+            font-size: 1.5rem;
+            color: var(--muted);
+            cursor: pointer;
+        }
+
+        /* Empty state */
+        .empty-state {
+            text-align: center;
+            padding: 4rem 2rem;
+            color: var(--muted);
+        }
+    </style>
+</head>
+<body>
+    <header>
+        <h1>VM Management Platform</h1>
+        <div class="nav">
+            <a href="#vms">VMs</a>
+            <a href="#create">Create VM</a>
+        </div>
+    </header>
+
+    <main>
+        <div class="grid" id="vm-grid">
+            <!-- VM cards populated by JS -->
+        </div>
+
+        <div id="empty-state" class="empty-state">
+            <h3>No VMs found</h3>
+            <p>Connect to a VMware environment to manage virtual machines.</p>
+        </div>
+
+        <!-- Create VM Modal -->
+        <div id="create-vm-modal" class="modal">
+            <div class="modal-content">
+                <span class="modal-close" onclick="closeCreateModal()">&times;</span>
+                <h3>Create New VM</h3>
+                <form id="create-vm-form">
+                    <div class="form-group">
+                        <label for="vm-name">VM Name</label>
+                        <input type="text" id="vm-name" name="name" placeholder="e.g., ubuntu-server-01" required>
+                    </div>
+                    <div class="form-group">
+                        <label for="vm-cpu">CPU</label>
+                        <input type="number" id="vm-cpu" name="cpu" min="1" value="2" required>
+                    </div>
+                    <div class="form-group">
+                        <label for="vm-ram">RAM (MB)</label>
+                        <input type="number" id="vm-ram" name="ram" min="256" value="4096" required>
+                    </div>
+                    <div class="form-group">
+                        <label for="vm-storage">Storage</label>
+                        <input type="text" id="vm-storage" name="storage" placeholder="e.g., 20GB" required>
+                    </div>
+                    <button type="submit" class="btn btn-primary" style="width: 100%; margin-top: 1rem;">Create VM</button>
+                </form>
+            </div>
+        </div>
+
+        <!-- Confirmation Modal -->
+        <div id="confirm-modal" class="modal">
+            <div class="modal-content">
+                <span class="modal-close" onclick="closeConfirmModal()">&times;</span>
+                <h3 id="confirm-title">Confirm Action</h3>
+                <p id="confirm-text">Are you sure you want to proceed?</p>
+                <div style="margin: 1.5rem 0; display: flex; gap: 1rem;">
+                    <button id="confirm-yes" class="btn btn-danger">Yes</button>
+                    <button id="confirm-no" class="btn btn-secondary">No</button>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <script>
+        // API base URL - adjust for production
+        const API_BASE = '/api';
+
+        // Load VMs on page load
+        document.addEventListener('DOMContentLoaded', async () => {
+            await loadVms();
+        });
+
+        async function loadVms() {
+            try {
+                const resp = await fetch(`${API_BASE}/vms`);
+                const data = await resp.json();
+                const vmList = data.vms || [];
+
+                const grid = document.getElementById('vm-grid');
+                const emptyState = document.getElementById('empty-state');
+
+                grid.innerHTML = '';
+
+                if (vmList.length === 0) {
+                    emptyState.style.display = 'block';
+                    return;
+                }
+
+                emptyState.style.display = 'none';
+
+                vmList.forEach(vm => {
+                    const card = document.createElement('div');
+                    card.className = 'card';
+                    
+                    const statusClass = vm.state === 'running' ? 'status-running' :
+                                       vm.state === 'shut down' || vm.state === 'stopped' ? 'status-stopped' :
+                                       vm.state === 'paused' ? 'status-paused' : '';
+
+                    card.innerHTML = `
+                        <h3>${vm.name}</h3>
+                        <p><span class="status-indicator ${statusClass}"></span>${vm.state}</p>
+                        <p><strong>OS:</strong> ${vm.os || 'Unknown'}</p>
+                        <p><strong>CPU:</strong> ${vm.cpu || '?'}</p>
+                        <p><strong>RAM:</strong> ${vm.ram || '?'} MB</p>
+                        <p><strong>Storage:</strong> ${vm.storage || '?'}</p>
+                    `;
+                    grid.appendChild(card);
+                });
+            } catch (err) {
+                console.error('Failed to load VMs:', err);
+                document.getElementById('empty-state').innerHTML =
+                    '<h3>Error loading VMs</h3><p>Could not connect to backend API.</p>';
+            }
+        }
+
+        // Create VM form
+        const createForm = document.getElementById('create-vm-form');
+        if (createForm) {
+            createForm.addEventListener('submit', async (e) => {
+                e.preventDefault();
+                
+                const name = document.getElementById('vm-name').value;
+                const cpu = document.getElementById('vm-cpu').value;
+                const ram = document.getElementById('vm-ram').value;
+                const storage = document.getElementById('vm-storage').value;
+
+                try {
+                    const resp = await fetch(`${API_BASE}/vms`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ name, cpu, ram, storage })
+                    });
+                    const data = await resp.json();
+
+                    if (resp.ok) {
+                        showConfirm('VM Created', `VM "${name}" creation initiated. Status: ${data.status || 'pending'}`);
+                        loadVms();
+                    } else {
+                        alert(data.error || 'Failed to create VM');
+                    }
+                } catch (err) {
+                    alert('Network error - could not reach backend');
+                }
+            });
+        }
+
+        // Modals
+        function openCreateModal() {
+            document.getElementById('create-vm-modal').style.display = 'flex';
+        }
+
+        function closeCreateModal() {
+            document.getElementById('create-vm-modal').style.display = 'none';
+        }
+
+        function showConfirm(title, text) {
+            document.getElementById('confirm-title').textContent = title;
+            document.getElementById('confirm-text').textContent = text;
+            document.getElementById('confirm-modal').style.display = 'flex';
+        }
+
+        function closeConfirmModal() {
+            document.getElementById('confirm-modal').style.display = 'none';
+        }
+
+        // Handle confirm modals
+        document.getElementById('confirm-yes')?.addEventListener('click', () => {
+            closeConfirmModal();
+            // Reload VMs to show updates
+            loadVms();
+        });
+
+        document.getElementById('confirm-no')?.addEventListener('click', () => {
+            closeConfirmModal();
+        });
+
+        // Close modals on outside click
+        window.addEventListener('click', (e) => {
+            if (e.target.id === 'create-vm-modal') closeCreateModal();
+            if (e.target.id === 'confirm-modal') closeConfirmModal();
+        });
+    </script>
+</body>
+</html>

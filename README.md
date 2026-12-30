@@ -1,24 +1,27 @@
-# VM Management Platform
+# VirtualBox VM Management Platform
 
-A web-based platform for managing virtual machines hosted on a VMware environment.
+A Flask dashboard for managing local VirtualBox virtual machines through `VBoxManage`. VirtualBox is the primary and supported hypervisor; VMware integration is out of scope.
 
 ## Project Overview
 
-This mini-project designs and develops a simple web-based platform that helps an administrator manage virtual machines (VMs) hosted on a VMware environment. The platform is containerized using Docker and provides a user-friendly interface for VM operations.
+This mini-project provides a web interface to list, create, configure, power-manage, and delete VirtualBox VMs. The backend invokes the host's `VBoxManage` executable. When it is unavailable, the dashboard displays clearly labeled demo data and VM-changing operations are disabled.
 
 ## Main Objectives
 
-- Create a new virtual machine based on an Ubuntu 22.04 template or installation image
-- Display the list of existing virtual machines and their main information (name, operating system, CPU, RAM, storage, and status)
-- Modify the configuration of a VM when supported by the VMware environment (for example, CPU and memory)
-- Start, shut down, reboot, and delete a virtual machine
-- Provide a simple and user-friendly interface for performing these operations
+- Create a new VirtualBox VM for Ubuntu 22.04, optionally booting from an installer ISO
+- Display existing VMs and their name, operating system, CPU, RAM, storage, and state
+- Modify CPU and memory while the VM is powered off
+- Start, shut down, reboot, and delete VMs through the dashboard
+- Provide a simple web interface for these operations
+
+**Safety rule:** the VM named `Ubuntu` is protected from deletion in both the dashboard and API. Other VMs can be deleted after confirmation.
 
 ## Technical Requirements
 
+- **Hypervisor**: Oracle VirtualBox, managed with `VBoxManage`
 - **Guest operating system**: Ubuntu 22.04 LTS
 - **Web application**: Flask-based Python backend with HTML/JavaScript frontend
-- **VMware integration**: Subprocess calls to VMware tools (virsh) or VMware APIs
+- **VirtualBox integration**: `VBoxManage` subprocess calls
 - **Containerization**: Docker with Dockerfile and docker-compose.yml
 - **Version control**: Git and GitHub
 
@@ -29,6 +32,9 @@ vm-management-platform/
 ├── backend/
 │   └── app.py              # Flask REST API backend
 ├── frontend/
+│   ├── static/
+│   │   └── css/
+│   │       └── dashboard.css # Responsive dashboard styling
 │   └── templates/
 │       └── dashboard.html  # Frontend dashboard UI
 ├── Dockerfile              # Application image build definition
@@ -42,11 +48,12 @@ vm-management-platform/
 
 - Docker (Docker Engine & Docker Compose)
 - Python 3.12+ (if running outside Docker)
-- Network access to VMware environment (if using real integration)
+- VirtualBox installed on the same host as the Flask backend
+- An Ubuntu 22.04 ISO if you want newly created VMs to boot into the installer
 
 ## Installation & Execution
 
-### Using Docker (recommended)
+### Native VirtualBox integration (recommended)
 
 1. Clone the repository and navigate to the project directory:
    ```bash
@@ -54,27 +61,31 @@ vm-management-platform/
    cd vm-management-platform
    ```
 
-2. Build and start the application:
-   ```bash
-   docker-compose up --build
-   ```
-
-3. Access the platform at `http://localhost:5000`
-
-### Running without Docker
-
-1. Install dependencies:
+2. Install Python dependencies:
    ```bash
    pip install -r requirements.txt
    ```
 
-2. Start the backend server:
+3. Optionally configure the VirtualBox executable, machine folder, and Ubuntu ISO. These environment variables are read by the backend:
+   ```bash
+   export VBOX_PATH="$(command -v VBoxManage)"
+   export UBUNTU_ISO_PATH="$HOME/Downloads/ubuntu-22.04.5-live-server-amd64.iso"
+   # Optional: export VBOX_BASE_FOLDER="$HOME/VirtualBox VMs"
+   ```
+
+4. Start the backend server:
    ```bash
    cd backend
    python app.py
    ```
 
-3. Open your browser and visit `http://localhost:5000`
+5. Open `http://localhost:5000`.
+
+The Flask process must run as the desktop user whose VirtualBox VMs you intend to manage. If `VBoxManage` is missing, the app uses demo data; it does not perform VM operations.
+
+### Docker
+
+`docker-compose up --build` runs the web application, but the default container does not have access to the host's VirtualBox installation, kernel driver, or user VM registry. Use the native setup above for real VM management. Do not assume Docker mode can control host VMs without explicitly configuring and securing that access.
 
 ## API Endpoints
 
@@ -117,12 +128,12 @@ vm-management-platform/
 ### Updating VM Configuration
 
 - PUT `/api/vms/{name}` with optional `cpu` and/or `ram` fields
-- Note: Some VMware settings cannot be changed while the VM is running
+- VirtualBox CPU and RAM changes require the VM to be powered off; the API rejects updates while it is running or saved.
 
 ### Deleting a VM
 
 - DELETE `/api/vms/{name}`
-- Requires confirmation step to prevent accidental removal
+- Requires dashboard confirmation; the `Ubuntu` VM is always denied by the backend
 
 ## Docker Configuration
 
@@ -150,21 +161,16 @@ The `docker-compose.yml` defines the `backend` service on port 5000, with volume
 
 ### Testing VM Operations
 
-The platform uses mock data when no VMware hypervisor is detected. To test with real VMware:
-
-1. Ensure `virsh` or VMware CLI tools are installed
-2. Set `VMWARE_PATH` environment variable
-3. Connect to a valid VMware domain/cluster
+The platform uses demo data when `VBoxManage` is not available. To test with VirtualBox, run the backend natively with the same Linux account that owns the VMs, then verify the list and state in the dashboard. Creating a VM allocates a dynamic VDI and attaches the ISO specified by `UBUNTU_ISO_PATH` (if set); otherwise, attach an Ubuntu ISO in VirtualBox before installing the guest OS.
 
 ## Deployment
 
 For production deployment:
 
 1. Build the Docker image: `docker build -t vm-management-platform .`
-2. Run the container: `docker run -p 5000:5000 vm-management-platform`
-3. Or use docker-compose: `docker-compose up -d`
-4. Configure environment variables via `.env` file or Docker runtime flags
-5. Ensure firewall rules allow port 5000 access
+2. Run it with `docker run -p 5000:5000 vm-management-platform` or `docker-compose up -d` for the web UI/API.
+3. Configure VirtualBox access separately before expecting real VM operations; the default container is not connected to the host hypervisor.
+4. Restrict access to the dashboard because deleting other VMs irreversibly removes their registered VMs and disks. The `Ubuntu` VM remains protected by the backend.
 
 ## Repository Requirements
 

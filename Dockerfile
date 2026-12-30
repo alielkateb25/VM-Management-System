@@ -2,7 +2,7 @@ FROM python:3.12-slim
 
 WORKDIR /app
 
-# Install OS dependencies (vmware-tools or required libraries)
+# Install basic utilities used by the web container.
 RUN apt-get update && apt-get install -y \
     curl \
     gnupg \

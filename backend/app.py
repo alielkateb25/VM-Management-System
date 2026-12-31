@@ -7,6 +7,7 @@ when VBoxManage is unavailable.
 """
 from flask import Flask, request, jsonify, render_template
 from flask_cors import CORS
+from werkzeug.utils import secure_filename
 import subprocess
 import os
 import re
@@ -24,6 +25,86 @@ CORS(app)
 VBOX_PATH = os.environ.get("VBOX_PATH") or shutil.which("VBoxManage")
 UBUNTU_ISO_PATH = os.environ.get("UBUNTU_ISO_PATH", "")
 VBOX_BASE_FOLDER = os.environ.get("VBOX_BASE_FOLDER", "")
+ISO_STORAGE_DIR = os.path.abspath(os.environ.get(
+    "ISO_STORAGE_DIR", os.path.join(app.instance_path, "isos")
+))
+MAX_ISO_UPLOAD_MB = int(os.environ.get("MAX_ISO_UPLOAD_MB", "10240"))
+app.config["MAX_CONTENT_LENGTH"] = MAX_ISO_UPLOAD_MB * 1024 * 1024
+os.makedirs(ISO_STORAGE_DIR, exist_ok=True)
+
+GUEST_OS_TYPES = {
+    "Ubuntu 64-bit": "Ubuntu_64",
+    "Debian 64-bit": "Debian_64",
+    "Fedora 64-bit": "Fedora_64",
+    "Red Hat 64-bit": "RedHat_64",
+    "Windows 11 64-bit": "Windows11_64",
+    "Windows 10 64-bit": "Windows10_64",
+    "Other Linux 64-bit": "OtherLinux_64",
+}
+NETWORK_ADAPTERS = {"nat", "bridged", "hostonly", "intnet", "none"}
+
+
+def get_iso_path(iso_name):
+    """Resolve an uploaded ISO by its safe stored filename."""
+    if not isinstance(iso_name, str) or not iso_name or secure_filename(iso_name) != iso_name:
+        return None
+    if not iso_name.lower().endswith(".iso"):
+        return None
+    candidate = os.path.realpath(os.path.join(ISO_STORAGE_DIR, iso_name))
+    if os.path.commonpath([ISO_STORAGE_DIR, candidate]) != ISO_STORAGE_DIR or not os.path.isfile(candidate):
+        return None
+    return candidate
+
+
+@app.route("/api/isos", methods=["GET"])
+def list_isos():
+    """List ISO images uploaded to the application."""
+    images = []
+    for name in sorted(os.listdir(ISO_STORAGE_DIR), key=str.casefold):
+        path = get_iso_path(name)
+        if path:
+            images.append({"name": name, "size": os.path.getsize(path)})
+    return jsonify({"isos": images, "max_upload_mb": MAX_ISO_UPLOAD_MB})
+
+
+@app.route("/api/isos", methods=["POST"])
+def upload_iso():
+    """Store a user-selected ISO in the app's local ISO library."""
+    upload = request.files.get("iso")
+    if not upload or not upload.filename:
+        return jsonify({"error": "Choose an ISO file to upload."}), 400
+    filename = secure_filename(upload.filename)
+    if not filename or not filename.lower().endswith(".iso"):
+        return jsonify({"error": "Only .iso files can be uploaded."}), 400
+
+    destination = os.path.join(ISO_STORAGE_DIR, filename)
+    try:
+        file_descriptor = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o640)
+    except FileExistsError:
+        return jsonify({"error": "An ISO with that filename already exists."}), 409
+    except OSError as exc:
+        return jsonify({"error": f"Could not save the ISO: {exc}"}), 500
+
+    try:
+        with os.fdopen(file_descriptor, "wb") as stored_file:
+            shutil.copyfileobj(upload.stream, stored_file)
+    except OSError as exc:
+        try:
+            os.remove(destination)
+        except OSError:
+            pass
+        return jsonify({"error": f"Could not save the ISO: {exc}"}), 500
+
+    # ISO-9660/UDF volume descriptors begin at byte 32768. Reject empty files
+    # and ordinary files merely renamed with an .iso extension.
+    with open(destination, "rb") as stored_file:
+        stored_file.seek(32769)
+        descriptor_signature = stored_file.read(5)
+    if descriptor_signature not in (b"CD001", b"NSR02", b"NSR03", b"BEA01"):
+        os.remove(destination)
+        return jsonify({"error": "The file does not contain a valid ISO/UDF volume descriptor."}), 400
+
+    return jsonify({"name": filename, "size": os.path.getsize(destination)}), 201
 
 
 def check_hypervisor():
@@ -105,9 +186,12 @@ def list_vms():
                 "name": name,
                 "state": state_map.get(state, state),
                 "os": info.get("ostype", "—").replace("_", " "),
+                "os_type": info.get("ostype", "Ubuntu_64"),
                 "cpu": info.get("cpus", "—"),
                 "ram": info.get("memory", "—"),
                 "storage": storage,
+                "firmware": info.get("firmware", "BIOS").lower(),
+                "network": info.get("nic1", "nat").lower(),
             })
         return jsonify({"vms": vms, "source": "virtualbox"})
 
@@ -152,32 +236,46 @@ def create_vm():
     if storage_mb < 1024:
         return jsonify({"error": "The virtual disk must be at least 1 GB"}), 400
 
+    os_type = str(data.get("os_type", "Ubuntu_64"))
+    if os_type not in GUEST_OS_TYPES.values():
+        return jsonify({"error": "Choose a supported guest operating system."}), 400
+    firmware = str(data.get("firmware", "bios")).lower()
+    if firmware not in ("bios", "efi"):
+        return jsonify({"error": "Firmware must be BIOS or EFI."}), 400
+    network = str(data.get("network", "nat")).lower()
+    if network not in NETWORK_ADAPTERS:
+        return jsonify({"error": "Choose a supported network adapter mode."}), 400
+
+    iso_name = data.get("iso_name", "")
+    iso_path = get_iso_path(iso_name) if iso_name else UBUNTU_ISO_PATH
+    if iso_name and not iso_path:
+        return jsonify({"error": "The selected ISO is not in the application's ISO library."}), 400
+    if iso_path and not os.path.isfile(iso_path):
+        return jsonify({"error": "The configured installer ISO does not exist."}), 400
+
     if not check_hypervisor():
         return jsonify({"error": "VBoxManage is not installed; no VM was created."}), 503
-
-    if UBUNTU_ISO_PATH and not os.path.isfile(UBUNTU_ISO_PATH):
-        return jsonify({"error": "UBUNTU_ISO_PATH does not point to a readable ISO file"}), 400
 
     properties, _ = run_vbox(["list", "systemproperties"])
     folder_match = re.search(r"^Default machine folder:\s*(.+)$", properties.stdout, re.MULTILINE) if properties else None
     base_folder = VBOX_BASE_FOLDER or (folder_match.group(1).strip() if folder_match else os.path.expanduser("~/VirtualBox VMs"))
 
-    create_args = ["createvm", "--name", vm_name, "--ostype", "Ubuntu_64", "--register", "--basefolder", base_folder]
+    create_args = ["createvm", "--name", vm_name, "--ostype", os_type, "--register", "--basefolder", base_folder]
     result, error = run_vbox(create_args)
     if error:
         return jsonify({"error": f"VirtualBox could not create the VM: {error}"}), 400
 
     disk_path = os.path.join(base_folder, vm_name, f"{vm_name}.vdi")
     commands = [
-        ["modifyvm", vm_name, "--memory", str(ram), "--cpus", str(cpu), "--nic1", "nat"],
+        ["modifyvm", vm_name, "--memory", str(ram), "--cpus", str(cpu), "--nic1", network, "--firmware", firmware],
         ["storagectl", vm_name, "--name", "SATA Controller", "--add", "sata", "--controller", "IntelAhci"],
         ["createmedium", "disk", "--filename", disk_path, "--size", str(storage_mb), "--format", "VDI"],
         ["storageattach", vm_name, "--storagectl", "SATA Controller", "--port", "0", "--device", "0", "--type", "hdd", "--medium", disk_path],
     ]
-    if UBUNTU_ISO_PATH:
+    if iso_path:
         commands.append([
             "storageattach", vm_name, "--storagectl", "SATA Controller", "--port", "1",
-            "--device", "0", "--type", "dvddrive", "--medium", UBUNTU_ISO_PATH,
+            "--device", "0", "--type", "dvddrive", "--medium", iso_path,
         ])
 
     for command in commands:
@@ -190,7 +288,7 @@ def create_vm():
         "vm_name": vm_name,
         "status": "created",
         "hypervisor": "virtualbox",
-        "note": "Ubuntu 22.04 installer attached." if UBUNTU_ISO_PATH else "VM and virtual disk created. Attach an Ubuntu 22.04 ISO to install the guest OS.",
+        "note": f"{os.path.basename(iso_path)} installer attached." if iso_path else "VM and virtual disk created without an installer ISO.",
     }), 201
 
 
@@ -205,8 +303,11 @@ def get_vm(vm_name):
             "vm_name": vm_name,
             "state": info.get("VMState", "unknown"),
             "os": info.get("ostype", "unknown").replace("_", " "),
+            "os_type": info.get("ostype", "Ubuntu_64"),
             "cpu": info.get("cpus"),
             "ram": info.get("memory"),
+            "firmware": info.get("firmware", "BIOS").lower(),
+            "network": info.get("nic1", "nat").lower(),
             "source": "virtualbox",
         })
 
@@ -252,12 +353,16 @@ def power_vm(vm_name):
 
 @app.route("/api/vms/<vm_name>", methods=["PUT"])
 def update_vm(vm_name):
-    """Update VM configuration (CPU, RAM)."""
+    """Update VM hardware profile and/or attached installer ISO."""
     data = request.get_json(silent=True) or {}
     cpu = data.get("cpu")
     ram = data.get("ram")
-    if cpu is None and ram is None:
-        return jsonify({"error": "Provide at least one setting to update: cpu or ram."}), 400
+    os_type = data.get("os_type")
+    firmware = data.get("firmware")
+    network = data.get("network")
+    has_iso_update = "iso_name" in data
+    if all(value is None for value in (cpu, ram, os_type, firmware, network)) and not has_iso_update:
+        return jsonify({"error": "Provide at least one VM setting or ISO attachment to update."}), 400
     try:
         cpu = int(cpu) if cpu is not None else None
         ram = int(ram) if ram is not None else None
@@ -267,6 +372,22 @@ def update_vm(vm_name):
         return jsonify({"error": "CPU must be between 1 and 32."}), 400
     if ram is not None and not 256 <= ram <= 65536:
         return jsonify({"error": "RAM must be between 256 and 65536 MB."}), 400
+    if os_type is not None and os_type not in GUEST_OS_TYPES.values():
+        return jsonify({"error": "Choose a supported guest operating system."}), 400
+    if firmware is not None:
+        firmware = str(firmware).lower()
+        if firmware not in ("bios", "efi"):
+            return jsonify({"error": "Firmware must be BIOS or EFI."}), 400
+    if network is not None:
+        network = str(network).lower()
+        if network not in NETWORK_ADAPTERS:
+            return jsonify({"error": "Choose a supported network adapter mode."}), 400
+    iso_path = None
+    keep_iso = has_iso_update and data["iso_name"] == "__keep__"
+    if has_iso_update and data["iso_name"] and not keep_iso:
+        iso_path = get_iso_path(data["iso_name"])
+        if not iso_path:
+            return jsonify({"error": "The selected ISO is not in the application's ISO library."}), 400
     if not check_hypervisor():
         return jsonify({"error": "VBoxManage is not installed; no VM settings were changed."}), 503
 
@@ -281,10 +402,32 @@ def update_vm(vm_name):
         command.extend(["--memory", str(ram)])
     if cpu is not None:
         command.extend(["--cpus", str(cpu)])
-    _, error = run_vbox(command)
-    if error:
-        return jsonify({"error": f"VirtualBox could not update the VM: {error}"}), 400
-    return jsonify({"vm_name": vm_name, "updated": {"cpu": cpu, "ram": ram}, "status": "updated"})
+    if os_type is not None:
+        command.extend(["--ostype", os_type])
+    if firmware is not None:
+        command.extend(["--firmware", firmware])
+    if network is not None:
+        command.extend(["--nic1", network])
+    if len(command) > 2:
+        _, error = run_vbox(command)
+        if error:
+            return jsonify({"error": f"VirtualBox could not update the VM: {error}"}), 400
+
+    if has_iso_update and not keep_iso:
+        medium = iso_path or "emptydrive"
+        _, error = run_vbox([
+            "storageattach", vm_name, "--storagectl", "SATA Controller", "--port", "1",
+            "--device", "0", "--type", "dvddrive", "--medium", medium,
+        ])
+        if error:
+            return jsonify({"error": f"VM settings were updated, but the installer ISO could not be changed: {error}"}), 400
+
+    updated = {key: value for key, value in {
+        "cpu": cpu, "ram": ram, "os_type": os_type, "firmware": firmware, "network": network,
+    }.items() if value is not None}
+    if has_iso_update and not keep_iso:
+        updated["iso_name"] = data["iso_name"] or None
+    return jsonify({"vm_name": vm_name, "updated": updated, "status": "updated"})
 
 
 @app.route("/api/vms/<vm_name>", methods=["DELETE"])
@@ -303,6 +446,11 @@ def delete_vm(vm_name):
 @app.errorhandler(404)
 def not_found(e):
     return jsonify({"error": "Not found"}), 404
+
+
+@app.errorhandler(413)
+def upload_too_large(e):
+    return jsonify({"error": f"Upload exceeds the {MAX_ISO_UPLOAD_MB} MB limit."}), 413
 
 
 @app.errorhandler(500)

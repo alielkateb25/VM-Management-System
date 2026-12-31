@@ -432,7 +432,7 @@ main {
 }
 
 .modal-content {
-    width: min(100%, 500px);
+    width: min(100%, 700px);
     max-height: min(90vh, 760px);
     overflow-y: auto;
     border: 1px solid rgb(255 255 255 / 70%);
@@ -533,6 +533,17 @@ main {
     border-color: var(--teal);
     outline: none;
     box-shadow: 0 0 0 3px rgb(11 112 117 / 12%);
+}
+
+.iso-upload-field {
+    padding: 13px;
+    border: 1px dashed #b8c9d0;
+    border-radius: 9px;
+    background: #f7fafb;
+}
+
+.iso-upload-field small {
+    line-height: 1.45;
 }
 
 .form-row {

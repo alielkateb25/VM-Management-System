@@ -85,7 +85,7 @@
                 <button class="modal-close" onclick="closeCreateModal()">&times;</button>
             </div>
             <div class="modal-body">
-                <p class="form-help">Creates a VirtualBox VM with Ubuntu 22.04 settings. Set <code>UBUNTU_ISO_PATH</code> to attach the installer.</p>
+                <p class="form-help">Choose a guest profile and optionally upload or attach an installer ISO from this dashboard.</p>
                 <form id="create-vm-form">
                     <div class="form-field">
                         <label for="vm-name">VM Name</label>
@@ -104,6 +104,48 @@
                             <label for="vm-storage">Storage</label>
                             <input type="text" id="vm-storage" name="storage" placeholder="20GB" required>
                         </div>
+                    </div>
+                    <div class="form-row">
+                        <div class="form-field">
+                            <label for="vm-os-type">Guest operating system</label>
+                            <select id="vm-os-type" name="os_type">
+                                <option value="Ubuntu_64">Ubuntu 64-bit</option>
+                                <option value="Debian_64">Debian 64-bit</option>
+                                <option value="Fedora_64">Fedora 64-bit</option>
+                                <option value="RedHat_64">Red Hat 64-bit</option>
+                                <option value="Windows11_64">Windows 11 64-bit</option>
+                                <option value="Windows10_64">Windows 10 64-bit</option>
+                                <option value="OtherLinux_64">Other Linux 64-bit</option>
+                            </select>
+                        </div>
+                        <div class="form-field">
+                            <label for="vm-firmware">Firmware</label>
+                            <select id="vm-firmware" name="firmware">
+                                <option value="bios">BIOS</option>
+                                <option value="efi">EFI</option>
+                            </select>
+                        </div>
+                        <div class="form-field">
+                            <label for="vm-network">Network adapter</label>
+                            <select id="vm-network" name="network">
+                                <option value="nat">NAT</option>
+                                <option value="bridged">Bridged</option>
+                                <option value="hostonly">Host-only</option>
+                                <option value="intnet">Internal network</option>
+                                <option value="none">Not attached</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="form-field">
+                        <label for="vm-iso">Installer ISO</label>
+                        <select id="vm-iso" name="iso_name">
+                            <option value="">No installer ISO</option>
+                        </select>
+                    </div>
+                    <div class="form-field iso-upload-field">
+                        <label for="iso-upload">Upload an ISO to this app</label>
+                        <input type="file" id="iso-upload" accept=".iso,application/x-iso9660-image">
+                        <small id="iso-upload-status">ISO images are stored on the app host (maximum 10 GB).</small>
                     </div>
                 </form>
             </div>
@@ -134,8 +176,46 @@
                             <input type="number" id="edit-vm-ram" name="ram" min="256" max="65536" required>
                         </div>
                     </div>
+                    <div class="form-row">
+                        <div class="form-field">
+                            <label for="edit-vm-os-type">Guest operating system</label>
+                            <select id="edit-vm-os-type" name="os_type">
+                                <option value="Ubuntu_64">Ubuntu 64-bit</option>
+                                <option value="Debian_64">Debian 64-bit</option>
+                                <option value="Fedora_64">Fedora 64-bit</option>
+                                <option value="RedHat_64">Red Hat 64-bit</option>
+                                <option value="Windows11_64">Windows 11 64-bit</option>
+                                <option value="Windows10_64">Windows 10 64-bit</option>
+                                <option value="OtherLinux_64">Other Linux 64-bit</option>
+                            </select>
+                        </div>
+                        <div class="form-field">
+                            <label for="edit-vm-firmware">Firmware</label>
+                            <select id="edit-vm-firmware" name="firmware">
+                                <option value="bios">BIOS</option>
+                                <option value="efi">EFI</option>
+                            </select>
+                        </div>
+                        <div class="form-field">
+                            <label for="edit-vm-network">Network adapter</label>
+                            <select id="edit-vm-network" name="network">
+                                <option value="nat">NAT</option>
+                                <option value="bridged">Bridged</option>
+                                <option value="hostonly">Host-only</option>
+                                <option value="intnet">Internal network</option>
+                                <option value="none">Not attached</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="form-field">
+                        <label for="edit-vm-iso">Installer ISO</label>
+                        <select id="edit-vm-iso" name="iso_name">
+                            <option value="__keep__" selected>Keep current installer</option>
+                            <option value="">Eject installer ISO</option>
+                        </select>
+                    </div>
                 </form>
-                <small>Power off the VM before changing CPU or RAM.</small>
+                <small>Power off the VM before changing its profile or installer ISO.</small>
             </div>
             <div class="modal-footer">
                 <button class="btn btn-outline" type="button" onclick="closeEditModal()">Cancel</button>
@@ -170,10 +250,65 @@
         const API_BASE = '/api';
         let pendingConfirmAction = null;
         let editingVmName = null;
+        let isoUploadInProgress = false;
 
         document.addEventListener('DOMContentLoaded', async () => {
-            await loadVms();
+            await Promise.all([loadVms(), loadIsos()]);
         });
+
+        async function loadIsos(selectedName = null) {
+            try {
+                const resp = await fetch(`${API_BASE}/isos`);
+                const data = await resp.json();
+                if (!resp.ok) throw new Error(data.error || 'Could not load ISO library');
+                const createSelect = document.getElementById('vm-iso');
+                const editSelect = document.getElementById('edit-vm-iso');
+                const previousCreate = selectedName ?? createSelect.value;
+                const previousEdit = editSelect.value;
+                [createSelect, editSelect].forEach((select, index) => {
+                    const emptyLabel = index === 0 ? 'No installer ISO' : 'Eject installer ISO';
+                    select.replaceChildren(new Option(emptyLabel, ''));
+                    if (index === 1) select.add(new Option('Keep current installer', '__keep__'), 0);
+                    data.isos.forEach((iso) => select.add(new Option(`${iso.name} (${formatBytes(iso.size)})`, iso.name)));
+                });
+                createSelect.value = previousCreate || '';
+                editSelect.value = previousEdit || '__keep__';
+                document.getElementById('iso-upload-status').textContent =
+                    `ISO images are stored on the app host (maximum ${data.max_upload_mb} MB).`;
+            } catch (err) {
+                document.getElementById('iso-upload-status').textContent = err.message;
+            }
+        }
+
+        function formatBytes(bytes) {
+            if (!bytes) return '0 B';
+            const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+            const unitIndex = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
+            return `${(bytes / (1024 ** unitIndex)).toFixed(unitIndex > 1 ? 1 : 0)} ${units[unitIndex]}`;
+        }
+
+        async function uploadIsoFile(file) {
+            const status = document.getElementById('iso-upload-status');
+            if (!file || isoUploadInProgress) return;
+            isoUploadInProgress = true;
+            const body = new FormData();
+            body.append('iso', file);
+            status.textContent = `Uploading ${file.name}…`;
+            try {
+                const resp = await fetch(`${API_BASE}/isos`, { method: 'POST', body });
+                const data = await resp.json();
+                if (!resp.ok) throw new Error(data.error || 'ISO upload failed');
+                await loadIsos(data.name);
+                status.textContent = `${data.name} uploaded and selected.`;
+                document.getElementById('iso-upload').value = '';
+                showToast(`ISO "${data.name}" uploaded`, 'success');
+            } catch (err) {
+                status.textContent = err.message;
+                showToast(err.message, 'error');
+            } finally {
+                isoUploadInProgress = false;
+            }
+        }
 
         async function loadVms() {
             try {
@@ -234,7 +369,10 @@
                                 <button class="btn btn-sm btn-outline edit-vm-btn"
                                         data-vm="${escapeHtml(vm.name)}"
                                         data-cpu="${escapeHtml(vm.cpu || '')}"
-                                        data-ram="${escapeHtml(vm.ram || '')}">
+                                        data-ram="${escapeHtml(vm.ram || '')}"
+                                        data-os-type="${escapeHtml(vm.os_type || 'Ubuntu_64')}"
+                                        data-firmware="${escapeHtml(vm.firmware || 'bios')}"
+                                        data-network="${escapeHtml(vm.network || 'nat')}">
                                     Edit
                                 </button>
                                 ${String(vm.name).trim().toLowerCase() === 'ubuntu'
@@ -258,8 +396,7 @@
                 });
                 document.querySelectorAll('.edit-vm-btn').forEach(btn => {
                     btn.addEventListener('click', (e) => {
-                        const { vm, cpu, ram } = e.currentTarget.dataset;
-                        openEditModal(vm, cpu, ram);
+                        openEditModal(e.currentTarget.dataset);
                     });
                 });
                 document.querySelectorAll('.delete-vm-btn').forEach(btn => {
@@ -331,7 +468,11 @@
                         name: formData.get('name'),
                         cpu: parseInt(formData.get('cpu'), 10),
                         ram: formData.get('ram'),
-                        storage: formData.get('storage')
+                        storage: formData.get('storage'),
+                        os_type: formData.get('os_type'),
+                        firmware: formData.get('firmware'),
+                        network: formData.get('network'),
+                        iso_name: formData.get('iso_name')
                     })
                 });
                 const data = await resp.json();
@@ -354,7 +495,11 @@
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
                         cpu: Number(formData.get('cpu')),
-                        ram: Number(formData.get('ram'))
+                        ram: Number(formData.get('ram')),
+                        os_type: formData.get('os_type'),
+                        firmware: formData.get('firmware'),
+                        network: formData.get('network'),
+                        iso_name: formData.get('iso_name')
                     })
                 });
                 const data = await resp.json();
@@ -373,11 +518,19 @@
         // Create VM form
         document.getElementById('create-vm-form').addEventListener('submit', (e) => {
             e.preventDefault();
+            if (isoUploadInProgress) {
+                showToast('Wait for the ISO upload to finish before creating the VM.', 'error');
+                return;
+            }
             handleCreateVM(new FormData(e.target));
         });
 
         document.getElementById('btn-submit-create').addEventListener('click', () => {
             document.getElementById('create-vm-form').requestSubmit();
+        });
+
+        document.getElementById('iso-upload').addEventListener('change', (event) => {
+            uploadIsoFile(event.currentTarget.files[0]);
         });
 
         document.getElementById('edit-vm-form').addEventListener('submit', (e) => {
@@ -407,11 +560,15 @@ function openCreateModal() {
             document.getElementById('create-vm-form').reset();
         }
 
-        function openEditModal(vmName, cpu, ram) {
-            editingVmName = vmName;
-            document.getElementById('edit-vm-label').textContent = vmName;
-            document.getElementById('edit-vm-cpu').value = cpu;
-            document.getElementById('edit-vm-ram').value = ram;
+        function openEditModal(vm) {
+            editingVmName = vm.vm;
+            document.getElementById('edit-vm-label').textContent = vm.vm;
+            document.getElementById('edit-vm-cpu').value = vm.cpu;
+            document.getElementById('edit-vm-ram').value = vm.ram;
+            document.getElementById('edit-vm-os-type').value = vm.osType;
+            document.getElementById('edit-vm-firmware').value = vm.firmware;
+            document.getElementById('edit-vm-network').value = vm.network;
+            document.getElementById('edit-vm-iso').value = '__keep__';
             document.getElementById('edit-vm-modal').style.display = 'flex';
             document.getElementById('edit-vm-cpu').focus();
         }

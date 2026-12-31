@@ -10,8 +10,10 @@ services:
     environment:
       - FLASK_ENV=production
       - PORT=5000
+      - ISO_STORAGE_DIR=/app/data/isos
     volumes:
       - .:/app
+      - ./data/isos:/app/data/isos
     restart: unless-stopped
 
   # Frontend could be served via NGINX in production, but for prototyping

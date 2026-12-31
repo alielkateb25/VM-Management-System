@@ -1,181 +1,96 @@
 # VirtualBox VM Management Platform
 
-A Flask dashboard for managing local VirtualBox virtual machines through `VBoxManage`. VirtualBox is the primary and supported hypervisor; VMware integration is out of scope.
+A Flask dashboard for managing local VirtualBox virtual machines through `VBoxManage`. VirtualBox is the supported hypervisor; VMware integration is out of scope.
 
-## Project Overview
+## Features
 
-This mini-project provides a web interface to list, create, configure, power-manage, and delete VirtualBox VMs. The backend invokes the host's `VBoxManage` executable. When it is unavailable, the dashboard displays clearly labeled demo data and VM-changing operations are disabled.
+- List, create, configure, power-manage, and delete VirtualBox VMs
+- Select a guest OS profile, CPU, RAM, virtual disk size, firmware, and network adapter when creating a VM
+- Edit CPU, RAM, guest OS, firmware, network adapter, and installer ISO while a VM is powered off
+- Upload installer ISO images directly in the dashboard and attach or eject them without opening VirtualBox
+- Use clearly labeled demo VM data when `VBoxManage` is not available; VM-changing operations remain disabled in that mode
+- Protect the VM named `Ubuntu` from deletion in both the UI and API
 
-## Main Objectives
+## Requirements
 
-- Create a new VirtualBox VM for Ubuntu 22.04, optionally booting from an installer ISO
-- Display existing VMs and their name, operating system, CPU, RAM, storage, and state
-- Modify CPU and memory while the VM is powered off
-- Start, shut down, reboot, and delete VMs through the dashboard
-- Provide a simple web interface for these operations
+- Python 3.12+ (or Docker)
+- VirtualBox installed on the same host as Flask for real VM management
+- An installer ISO if you want to install a guest OS
 
-**Safety rule:** the VM named `Ubuntu` is protected from deletion in both the dashboard and API. Other VMs can be deleted after confirmation.
-
-## Technical Requirements
-
-- **Hypervisor**: Oracle VirtualBox, managed with `VBoxManage`
-- **Guest operating system**: Ubuntu 22.04 LTS
-- **Web application**: Flask-based Python backend with HTML/JavaScript frontend
-- **VirtualBox integration**: `VBoxManage` subprocess calls
-- **Containerization**: Docker with Dockerfile and docker-compose.yml
-- **Version control**: Git and GitHub
-
-## Project Structure
-
-```
-vm-management-platform/
-├── backend/
-│   └── app.py              # Flask REST API backend
-├── frontend/
-│   ├── static/
-│   │   └── css/
-│   │       └── dashboard.css # Responsive dashboard styling
-│   └── templates/
-│       └── dashboard.html  # Frontend dashboard UI
-├── Dockerfile              # Application image build definition
-├── docker-compose.yml      # Service orchestration
-├── .env.example           # Environment variables example
-├── requirements.txt       # Python dependencies
-└── README.md              # This file
-```
-
-## Prerequisites
-
-- Docker (Docker Engine & Docker Compose)
-- Python 3.12+ (if running outside Docker)
-- VirtualBox installed on the same host as the Flask backend
-- An Ubuntu 22.04 ISO if you want newly created VMs to boot into the installer
-
-## Installation & Execution
+## Installation and execution
 
 ### Native VirtualBox integration (recommended)
 
-1. Clone the repository and navigate to the project directory:
-   ```bash
-   git clone <repository-url>
-   cd vm-management-platform
-   ```
-
-2. Install Python dependencies:
+1. Install the Python dependencies:
    ```bash
    pip install -r requirements.txt
    ```
-
-3. Optionally configure the VirtualBox executable, machine folder, and Ubuntu ISO. These environment variables are read by the backend:
+2. Optionally configure VirtualBox and ISO storage. The upload directory defaults to `backend/instance/isos`; uploaded images are limited to 10 GB by default.
    ```bash
    export VBOX_PATH="$(command -v VBoxManage)"
+   export ISO_STORAGE_DIR="$HOME/.local/share/vm-management-platform/isos"
+   # Optional legacy fallback ISO used when no uploaded image is selected:
    export UBUNTU_ISO_PATH="$HOME/Downloads/ubuntu-22.04.5-live-server-amd64.iso"
    # Optional: export VBOX_BASE_FOLDER="$HOME/VirtualBox VMs"
    ```
-
-4. Start the backend server:
+3. Start the server from the repository root:
    ```bash
-   cd backend
-   python app.py
+   python backend/app.py
    ```
+4. Open `http://localhost:5000`.
 
-5. Open `http://localhost:5000`.
-
-The Flask process must run as the desktop user whose VirtualBox VMs you intend to manage. If `VBoxManage` is missing, the app uses demo data; it does not perform VM operations.
+Run Flask as the desktop account that owns the VirtualBox VMs. The process must be able to read uploaded ISO files. Set `MAX_ISO_UPLOAD_MB` to adjust the maximum upload size.
 
 ### Docker
 
-`docker-compose up --build` runs the web application, but the default container does not have access to the host's VirtualBox installation, kernel driver, or user VM registry. Use the native setup above for real VM management. Do not assume Docker mode can control host VMs without explicitly configuring and securing that access.
+`docker-compose up --build` runs the web application and persists uploaded ISOs in `./data/isos`. The default container does not have access to the host's VirtualBox installation, kernel driver, or VM registry, so use the native setup for real VM operations. Do not assume Docker mode can control host VMs without explicitly configuring and securing that access.
 
-## API Endpoints
+## Creating and editing VMs
+
+The create form provides guest OS profiles for Ubuntu, Debian, Fedora, Red Hat, Windows 10, Windows 11, and generic Linux (all 64-bit). It also includes BIOS/EFI firmware and NAT, bridged, host-only, internal, or disconnected networking.
+
+To install an operating system, select the ISO control and choose an existing upload, or select a `.iso` file to upload it directly from the dashboard. The upload is stored on the Flask host and then becomes available in the ISO selector. When editing a powered-off VM, choose **Keep current installer**, **Eject installer ISO**, or an uploaded ISO.
+
+VirtualBox's default machine folder and the Flask host must have access to the uploaded ISO path. The app does not stream the ISO into the VM; it stores the file on the same host where the VBoxManage process runs.
+
+## API endpoints
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| GET | `/api/vms` | List all managed virtual machines |
-| POST | `/api/vms` | Create a new virtual machine |
-| GET | `/api/vms/{name}` | Get details of a specific VM |
-| PUT | `/api/vms/{name}` | Update VM configuration (CPU, RAM) |
-| DELETE | `/api/vms/{name}` | Delete a virtual machine |
-| POST | `/api/vms/{name}/power` | Power action (on, off, restart, suspend) |
+| GET | `/api/vms` | List VMs |
+| POST | `/api/vms` | Create a VM |
+| GET | `/api/vms/{name}` | Get VM details |
+| PUT | `/api/vms/{name}` | Update VM profile and/or installer ISO |
+| DELETE | `/api/vms/{name}` | Delete a VM |
+| POST | `/api/vms/{name}/power` | Start, stop, restart, or suspend |
+| GET | `/api/isos` | List uploaded ISO images |
+| POST | `/api/isos` | Upload an ISO using multipart field `iso` |
 
-## VM Operations
+### Create request example
 
-### Creating a VM
+```json
+{
+  "name": "ubuntu-server-01",
+  "cpu": 2,
+  "ram": 4096,
+  "storage": "20GB",
+  "os_type": "Ubuntu_64",
+  "firmware": "bios",
+  "network": "nat",
+  "iso_name": "ubuntu-24.04.iso"
+}
+```
 
-- Send a POST request to `/api/vms` with JSON body:
-  ```json
-  {
-    "name": "ubuntu-server-01",
-    "cpu": 2,
-    "ram": 4096,
-    "storage": "20GB"
-  }
-  ```
+The `os_type`, `firmware`, `network`, and `iso_name` fields are optional; uploaded ISO names can be obtained from `GET /api/isos`. If no uploaded ISO is selected, the optional legacy `UBUNTU_ISO_PATH` is used.
 
-### Listing VMs
+For `PUT /api/vms/{name}`, send any of `cpu`, `ram`, `os_type`, `firmware`, `network`, and `iso_name`. Use an uploaded ISO filename to attach it, an empty `iso_name` to eject the current ISO, or omit `iso_name` to leave it unchanged. The dashboard's **Keep current installer** choice omits changes to the attached ISO.
 
-- Send a GET request to `/api/vms`
-- Returns VM name, state, OS, CPU, RAM, and storage information
+Power actions are `on`, `off`, `restart`, and `suspend`. VM configuration and installer media updates require the VM to be powered off.
 
-### Power Management
+## Docker configuration
 
-- POST `/api/vms/{name}/power` with JSON body:
-  ```json
-  { "action": "on" }
-  ```
-  Supported actions: `on`, `off`, `restart`, `suspend`
+The Dockerfile builds a Python 3.12 slim image. Compose maps the application to port 5000 and mounts `./data/isos` for persistent uploads. Docker mode is suitable for the dashboard/API, but needs additional host VirtualBox access configuration before it can manage real VMs.
 
-### Updating VM Configuration
+## Safety
 
-- PUT `/api/vms/{name}` with optional `cpu` and/or `ram` fields
-- VirtualBox CPU and RAM changes require the VM to be powered off; the API rejects updates while it is running or saved.
-
-### Deleting a VM
-
-- DELETE `/api/vms/{name}`
-- Requires dashboard confirmation; the `Ubuntu` VM is always denied by the backend
-
-## Docker Configuration
-
-### Dockerfile
-
-The `Dockerfile` builds a Python 3.12 slim image that:
-1. Installs OS dependencies
-2. Creates an app user
-3. Installs Python dependencies from `requirements.txt`
-4. Copies backend and frontend code
-5. Exposes port 5000
-5. Runs the Flask backend API
-
-### docker-compose.yml
-
-The `docker-compose.yml` defines the `backend` service on port 5000, with volume mounting for development and `unless-stopped` restart policy.
-
-## Development
-
-### Adding New Features
-
-1. Modify the backend `app.py` to add new API endpoints
-2. Update the frontend `dashboard.html` to provide UI controls
-3. Rebuild and restart: `docker-compose up --build`
-
-### Testing VM Operations
-
-The platform uses demo data when `VBoxManage` is not available. To test with VirtualBox, run the backend natively with the same Linux account that owns the VMs, then verify the list and state in the dashboard. Creating a VM allocates a dynamic VDI and attaches the ISO specified by `UBUNTU_ISO_PATH` (if set); otherwise, attach an Ubuntu ISO in VirtualBox before installing the guest OS.
-
-## Deployment
-
-For production deployment:
-
-1. Build the Docker image: `docker build -t vm-management-platform .`
-2. Run it with `docker run -p 5000:5000 vm-management-platform` or `docker-compose up -d` for the web UI/API.
-3. Configure VirtualBox access separately before expecting real VM operations; the default container is not connected to the host hypervisor.
-4. Restrict access to the dashboard because deleting other VMs irreversibly removes their registered VMs and disks. The `Ubuntu` VM remains protected by the backend.
-
-## Repository Requirements
-
-- Include a Dockerfile that explains how the application image is built
-- Include a valid YAML configuration file (docker-compose.yml)
-- Publish source code and documentation to a GitHub repository
-- The README.md must explain the project, prerequisites, configuration, installation, execution, and how to test VM operations
-- Do not upload passwords, API tokens, private keys, or other credentials to GitHub
+Restrict access to this dashboard to trusted users. Deleting a VM permanently removes its registered virtual disks. ISO images consume disk space on the machine running Flask; remove unused files from the configured ISO storage directory when appropriate.
